@@ -83,6 +83,21 @@
             <span id="toastMsg" class="font-medium">Notification message</span>
         </div>
 
+        <!-- Full-Screen Image Lightbox Modal -->
+        <div id="imageLightboxModal" onclick="closeImageLightbox()" class="fixed inset-0 bg-black/90 backdrop-blur-sm z-50 hidden flex flex-col items-center justify-center p-4">
+            <div onclick="event.stopPropagation()" class="relative max-w-3xl w-full flex flex-col items-center space-y-3">
+                <div class="w-full flex justify-between items-center bg-slate-900/90 border border-slate-700/80 px-4 py-2.5 rounded-xl">
+                    <span id="lightboxFileName" class="text-xs font-mono text-indigo-300 truncate pr-2">image.jpg</span>
+                    <button type="button" onclick="closeImageLightbox()" class="bg-slate-800 hover:bg-rose-600 text-slate-200 hover:text-white rounded-lg px-3 py-1.5 text-xs font-semibold flex items-center gap-1.5 transition">
+                        <i class="fa-solid fa-xmark"></i> Close
+                    </button>
+                </div>
+                <div class="w-full max-h-[80vh] flex items-center justify-center bg-slate-950 rounded-2xl border border-slate-800 overflow-hidden shadow-2xl">
+                    <img id="lightboxImage" src="" alt="Full Package Preview" class="max-w-full max-h-[80vh] object-contain">
+                </div>
+            </div>
+        </div>
+
         <!-- Main Form Section -->
         <div class="bg-slate-800 rounded-2xl shadow-xl border border-slate-700/80 p-4 sm:p-6 space-y-4">
             <div class="flex justify-between items-center border-b border-slate-700/80 pb-3">
@@ -153,7 +168,7 @@
                 <div class="pt-2 border-t border-slate-700/80 space-y-2">
                     <label class="block text-xs font-medium text-slate-300">Courier Docket Number</label>
                     <div class="flex gap-2">
-                        <input type="text" id="inputDocket" class="w-full px-3 py-2.5 text-sm font-mono bg-slate-900 border border-slate-700 rounded-xl text-indigo-300 font-semibold uppercase focus:border-indigo-500 focus:outline-none" placeholder="Enter or scan Docket No." required>
+                        <input type="text" id="inputDocket" oninput="updateImageFileName()" class="w-full px-3 py-2.5 text-sm font-mono bg-slate-900 border border-slate-700 rounded-xl text-indigo-300 font-semibold uppercase focus:border-indigo-500 focus:outline-none" placeholder="Enter or scan Docket No." required>
                         <button type="button" onclick="toggleScanner('DOCKET')" class="bg-slate-700 hover:bg-slate-600 text-white px-3.5 py-2.5 rounded-xl text-xs font-medium flex items-center gap-1.5 shrink-0 transition">
                             <i class="fa-solid fa-barcode text-indigo-400"></i>
                             <span id="docketBtnText">Scan Barcode</span>
@@ -199,9 +214,12 @@
                         </div>
 
                         <!-- Image Preview Box -->
-                        <div id="imagePreviewWrapper" class="h-24 bg-slate-950 rounded-2xl border border-slate-700 flex items-center justify-center relative overflow-hidden hidden">
+                        <div id="imagePreviewWrapper" class="h-24 bg-slate-950 rounded-2xl border border-slate-700 flex items-center justify-center relative overflow-hidden hidden group cursor-pointer" onclick="openFormImageLightbox()">
                             <img id="imagePreview" src="" alt="Package Preview" class="w-full h-full object-cover">
-                            <button type="button" onclick="clearImage()" class="absolute top-1.5 right-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs shadow">
+                            <div class="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 flex items-center justify-center transition pointer-events-none">
+                                <span class="bg-slate-900/80 text-white text-[10px] px-2 py-1 rounded-md"><i class="fa-solid fa-expand mr-1"></i>View</span>
+                            </div>
+                            <button type="button" onclick="event.stopPropagation(); clearImage()" class="absolute top-1.5 right-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-full w-6 h-6 flex items-center justify-center text-xs shadow z-10">
                                 <i class="fa-solid fa-xmark"></i>
                             </button>
                         </div>
@@ -210,7 +228,7 @@
                     <!-- Auto-Generated File Name Banner -->
                     <div class="bg-slate-900/90 border border-slate-700/80 rounded-xl p-2.5 text-xs text-slate-300 flex items-center justify-between">
                         <span class="text-slate-400">Photo Name Format:</span>
-                        <span id="generatedFileName" class="font-mono font-semibold text-indigo-300 truncate max-w-[220px] sm:max-w-xs">_ _ .jpg</span>
+                        <span id="generatedFileName" class="font-mono font-semibold text-indigo-300 truncate max-w-[220px] sm:max-w-xs">Type_Company_Contact_Docket.jpg</span>
                     </div>
                 </div>
 
@@ -418,18 +436,32 @@
 
             if ('BarcodeDetector' in window) {
                 try {
-                    const formats = mode === 'QR' ? ['qr_code'] : ['code_128', 'code_39', 'ean_13', 'upc_a', 'qr_code'];
+                    // Strictly isolate QR code vs 1D linear barcode formats
+                    const formats = mode === 'QR'
+                        ? ['qr_code']
+                        : ['code_128', 'code_39', 'code_93', 'codabar', 'ean_13', 'ean_8', 'upc_a', 'upc_e', 'itf'];
                     const detector = new BarcodeDetector({ formats });
                     
                     // Direct Detection
                     let barcodes = await detector.detect(video);
 
-                    // High-contrast contrast boost fallback for thermal paper prints
+                    // High-contrast boost fallback for dense thermal paper QR prints
                     if (barcodes.length === 0 && mode === 'QR') {
                         const processedCanvas = processThermalQRFrame(video);
                         if (processedCanvas) {
                             barcodes = await detector.detect(processedCanvas);
                         }
+                    }
+
+                    // Secondary validation filter so adjacent QR stickers never pollute Docket 1D barcode scans
+                    if (mode === 'DOCKET' && barcodes.length > 0) {
+                        barcodes = barcodes.filter(b => {
+                            const fmt = (b.format || '').toLowerCase();
+                            const val = (b.rawValue || '').toUpperCase();
+                            if (fmt === 'qr_code' || fmt === 'data_matrix' || fmt === 'aztec' || fmt === 'pdf417') return false;
+                            if (val.includes('TYP=') || val.includes('COMP=') || val.includes('ADDR=')) return false;
+                            return true;
+                        });
                     }
 
                     if (barcodes.length > 0) {
@@ -488,6 +520,7 @@
                 showToast("QR details parsed successfully!", "success");
             } else {
                 document.getElementById('inputDocket').value = rawValue.trim();
+                updateImageFileName();
                 showToast("Docket number scanned!", "success");
             }
         }
@@ -537,15 +570,36 @@
             const typ = document.getElementById('inputTyp').value.trim();
             const comp = document.getElementById('inputComp').value.trim();
             const cont = document.getElementById('inputCont').value.trim();
+            const docket = document.getElementById('inputDocket').value.trim();
 
             const compFirstWord = comp ? comp.split(/\s+/)[0] : '';
-            const contWords = cont ? cont.split(/\s+/).slice(0, 2).join('') : '';
+            const contWords = cont ? cont.split(/\s+/).slice(0, 2).join('_') : '';
+            const cleanDocket = docket ? docket.replace(/\s+/g, '') : 'Docket';
 
-            let fileName = `${typ || 'Type'}_${compFirstWord || 'Company'}_${contWords || 'Contact'}.jpg`;
+            let fileName = `${typ || 'Type'}_${compFirstWord || 'Company'}_${contWords || 'Contact'}_${cleanDocket}.jpg`;
             fileName = fileName.replace(/[^a-zA-Z0-9_\-\.]/g, '');
 
             document.getElementById('generatedFileName').innerText = fileName;
             return fileName;
+        }
+
+        // Full-Screen Image Preview Modal Controls
+        function openImageLightbox(src, fileName) {
+            if (!src) return;
+            document.getElementById('lightboxImage').src = src;
+            document.getElementById('lightboxFileName').innerText = fileName || 'Package_Photo.jpg';
+            document.getElementById('imageLightboxModal').classList.remove('hidden');
+        }
+
+        function openFormImageLightbox() {
+            if (!currentPictureBase64) return;
+            const currentName = updateImageFileName();
+            openImageLightbox(currentPictureBase64, currentName);
+        }
+
+        function closeImageLightbox() {
+            document.getElementById('imageLightboxModal').classList.add('hidden');
+            document.getElementById('lightboxImage').src = '';
         }
 
         function handleImageCapture(event) {
@@ -679,7 +733,12 @@
                 <div class="border border-slate-700/80 rounded-2xl p-3.5 bg-slate-900/80 flex flex-col sm:flex-row gap-3 justify-between items-start">
                     <div class="flex gap-3 items-start w-full sm:w-auto">
                         ${rec.pictureData 
-                            ? `<img src="${rec.pictureData}" class="w-16 h-16 object-cover rounded-xl border border-slate-700 shrink-0">`
+                            ? `<div onclick="openRecordImageLightbox(${rec.id})" title="Tap to view full picture" class="relative w-16 h-16 rounded-xl border border-slate-700 shrink-0 overflow-hidden cursor-pointer group">
+                                   <img src="${rec.pictureData}" class="w-full h-full object-cover">
+                                   <div class="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 flex items-center justify-center transition">
+                                       <i class="fa-solid fa-magnifying-glass-plus text-white text-xs"></i>
+                                   </div>
+                               </div>`
                             : `<div class="w-16 h-16 bg-slate-800 rounded-xl border border-slate-700 flex items-center justify-center text-slate-500 shrink-0"><i class="fa-solid fa-image text-xl"></i></div>`
                         }
                         <div class="space-y-0.5 text-xs">
@@ -693,16 +752,29 @@
                             <p class="text-[10px] text-slate-500 font-mono mt-1"><i class="fa-solid fa-file-image me-1"></i>Photos/${rec.pictureName}</p>
                         </div>
                     </div>
-                    <div class="flex sm:flex-col items-center justify-end gap-2 w-full sm:w-auto border-t sm:border-t-0 pt-2 sm:pt-0 border-slate-800">
-                        <button onclick="editRecord(${rec.id})" class="bg-indigo-950/80 hover:bg-indigo-900 text-indigo-300 border border-indigo-700/40 text-xs px-3 py-1.5 rounded-xl flex items-center gap-1 transition">
+
+                    <div class="flex gap-2 w-full sm:w-auto justify-end border-t sm:border-t-0 border-slate-800 pt-2 sm:pt-0">
+                        <button type="button" onclick="editRecord(${rec.id})" class="bg-slate-800 hover:bg-indigo-600/20 text-indigo-300 border border-slate-700 hover:border-indigo-500/50 px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 transition">
                             <i class="fa-solid fa-pen-to-square"></i> Edit
                         </button>
-                        <button onclick="deleteRecord(${rec.id})" class="bg-rose-950/80 hover:bg-rose-900 text-rose-300 border border-rose-800/40 text-xs px-3 py-1.5 rounded-xl flex items-center gap-1 transition">
-                            <i class="fa-solid fa-trash"></i> Delete
+                        <button type="button" onclick="deleteRecord(${rec.id}, this)" class="bg-slate-800 hover:bg-rose-600/20 text-rose-400 border border-slate-700 hover:border-rose-500/50 px-3 py-1.5 rounded-xl text-xs font-medium flex items-center gap-1.5 transition">
+                            <i class="fa-solid fa-trash-can"></i> Delete
                         </button>
                     </div>
                 </div>
             `).join('');
+        }
+
+        async function openRecordImageLightbox(id) {
+            const transaction = db.transaction(['dockets'], 'readonly');
+            const store = transaction.objectStore('dockets');
+            const request = store.get(id);
+            request.onsuccess = () => {
+                const rec = request.result;
+                if (rec && rec.pictureData) {
+                    openImageLightbox(rec.pictureData, rec.pictureName);
+                }
+            };
         }
 
         async function editRecord(id) {
@@ -738,16 +810,38 @@
             };
         }
 
-        async function deleteRecord(id) {
-            if (!confirm("Delete this entry?")) return;
+        let pendingDeleteId = null;
+        async function deleteRecord(id, btnElement) {
+            if (pendingDeleteId !== id) {
+                pendingDeleteId = id;
+                if (btnElement) {
+                    btnElement.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i> Confirm?`;
+                    btnElement.classList.add('bg-rose-600', 'text-white');
+                }
+                setTimeout(() => {
+                    if (pendingDeleteId === id) {
+                        pendingDeleteId = null;
+                        loadSavedRecords();
+                    }
+                }, 3000);
+                return;
+            }
+            pendingDeleteId = null;
             const transaction = db.transaction(['dockets'], 'readwrite');
             await transaction.objectStore('dockets').delete(id);
             showToast("Record deleted", "info");
             loadSavedRecords();
         }
 
+        let pendingClearAll = false;
         function clearAllData() {
-            if (!confirm("Delete ALL saved scans from this device?")) return;
+            if (!pendingClearAll) {
+                pendingClearAll = true;
+                showToast("Tap trash icon again within 3s to confirm deleting ALL records", "error");
+                setTimeout(() => { pendingClearAll = false; }, 3000);
+                return;
+            }
+            pendingClearAll = false;
             const transaction = db.transaction(['dockets'], 'readwrite');
             transaction.objectStore('dockets').clear();
             showToast("All records cleared", "info");
