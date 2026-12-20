@@ -116,9 +116,14 @@
                     <span class="text-xs font-semibold text-indigo-300 flex items-center gap-1.5">
                         <i class="fa-solid fa-camera"></i> Scanning Details QR Code...
                     </span>
-                    <button type="button" onclick="stopScanner('QR')" class="text-slate-400 hover:text-white p-1">
-                        <i class="fa-solid fa-xmark text-lg"></i>
-                    </button>
+                    <div class="flex items-center gap-2">
+                        <button type="button" onclick="toggleTorch('QR')" id="qrTorchBtn" title="Toggle Flash" class="hidden bg-slate-800 hover:bg-amber-600/30 text-slate-300 hover:text-amber-300 border border-slate-700 px-2.5 py-1 rounded-lg text-xs flex items-center gap-1 transition">
+                            <i class="fa-solid fa-bolt"></i> Flash
+                        </button>
+                        <button type="button" onclick="stopScanner('QR')" class="text-slate-400 hover:text-white p-1">
+                            <i class="fa-solid fa-xmark text-lg"></i>
+                        </button>
+                    </div>
                 </div>
                 <div class="scanner-viewport h-56 sm:h-64 relative">
                     <video id="qrVideoPreview" playsinline></video>
@@ -181,9 +186,14 @@
                             <span class="text-xs font-semibold text-indigo-300 flex items-center gap-1.5">
                                 <i class="fa-solid fa-barcode"></i> Scanning Docket Barcode...
                             </span>
-                            <button type="button" onclick="stopScanner('DOCKET')" class="text-slate-400 hover:text-white p-1">
-                                <i class="fa-solid fa-xmark text-lg"></i>
-                            </button>
+                            <div class="flex items-center gap-2">
+                                <button type="button" onclick="toggleTorch('DOCKET')" id="docketTorchBtn" title="Toggle Flash" class="hidden bg-slate-800 hover:bg-amber-600/30 text-slate-300 hover:text-amber-300 border border-slate-700 px-2.5 py-1 rounded-lg text-xs flex items-center gap-1 transition">
+                                    <i class="fa-solid fa-bolt"></i> Flash
+                                </button>
+                                <button type="button" onclick="stopScanner('DOCKET')" class="text-slate-400 hover:text-white p-1">
+                                    <i class="fa-solid fa-xmark text-lg"></i>
+                                </button>
+                            </div>
                         </div>
                         <div class="scanner-viewport h-48 sm:h-56 relative">
                             <video id="docketVideoPreview" playsinline></video>
@@ -290,6 +300,8 @@
         let db = null;
         let qrStream = null;
         let docketStream = null;
+        let qrTorchOn = false;
+        let docketTorchOn = false;
         let editingId = null;
         let currentPictureBase64 = null;
 
@@ -374,7 +386,9 @@
 
         async function startCamera(mode) {
             const videoId = mode === 'QR' ? 'qrVideoPreview' : 'docketVideoPreview';
+            const torchBtnId = mode === 'QR' ? 'qrTorchBtn' : 'docketTorchBtn';
             const video = document.getElementById(videoId);
+            const torchBtn = document.getElementById(torchBtnId);
 
             try {
                 // Request higher HD resolution constraints for scanning high-density printed QR codes
@@ -383,7 +397,7 @@
                         facingMode: { exact: "environment" },
                         width: { ideal: 1920, min: 1280 },
                         height: { ideal: 1080, min: 720 },
-                        focusMode: "continuous"
+                        advanced: [{ focusMode: "continuous" }]
                     }
                 };
 
@@ -396,8 +410,25 @@
                     }).catch(() => navigator.mediaDevices.getUserMedia({ video: true }));
                 }
 
-                if (mode === 'QR') qrStream = stream;
-                else docketStream = stream;
+                if (mode === 'QR') {
+                    qrStream = stream;
+                    qrTorchOn = false;
+                } else {
+                    docketStream = stream;
+                    docketTorchOn = false;
+                }
+
+                // Show Flash/Torch button if the phone camera supports it
+                const track = stream.getVideoTracks()[0];
+                if (track && typeof track.getCapabilities === 'function') {
+                    const caps = track.getCapabilities();
+                    if (caps.torch && torchBtn) {
+                        torchBtn.classList.remove('hidden');
+                        torchBtn.classList.remove('bg-amber-500/30', 'text-amber-300', 'border-amber-500/50');
+                    } else if (torchBtn) {
+                        torchBtn.classList.add('hidden');
+                    }
+                }
 
                 video.srcObject = stream;
                 await video.play();
@@ -409,12 +440,37 @@
             }
         }
 
+        async function toggleTorch(mode) {
+            const stream = mode === 'QR' ? qrStream : docketStream;
+            const torchBtn = document.getElementById(mode === 'QR' ? 'qrTorchBtn' : 'docketTorchBtn');
+            if (!stream) return;
+
+            const track = stream.getVideoTracks()[0];
+            if (!track) return;
+
+            const nextState = mode === 'QR' ? !qrTorchOn : !docketTorchOn;
+            try {
+                await track.applyConstraints({ advanced: [{ torch: nextState }] });
+                if (mode === 'QR') qrTorchOn = nextState;
+                else docketTorchOn = nextState;
+
+                if (torchBtn) {
+                    torchBtn.classList.toggle('bg-amber-500/30', nextState);
+                    torchBtn.classList.toggle('text-amber-300', nextState);
+                    torchBtn.classList.toggle('border-amber-500/50', nextState);
+                }
+            } catch (e) {
+                showToast("Flash not available on this lens", "error");
+            }
+        }
+
         function stopScanner(mode) {
             if (mode === 'QR') {
                 if (qrStream) {
                     qrStream.getTracks().forEach(t => t.stop());
                     qrStream = null;
                 }
+                qrTorchOn = false;
                 document.getElementById('qrScannerContainer').classList.add('hidden');
                 document.getElementById('qrBtnText').innerText = "Scan Details QR";
             } else {
@@ -422,6 +478,7 @@
                     docketStream.getTracks().forEach(t => t.stop());
                     docketStream = null;
                 }
+                docketTorchOn = false;
                 document.getElementById('docketScannerContainer').classList.add('hidden');
                 document.getElementById('docketBtnText').innerText = "Scan Barcode";
             }
@@ -447,51 +504,19 @@
                     
                     // Direct Detection
                     let barcodes = await detector.detect(video);
-
-                    // High-contrast boost fallback for dense thermal paper QR prints
-                    if (barcodes.length === 0 && mode === 'QR') {
-                        const processedCanvas = processThermalQRFrame(video);
-                        if (processedCanvas) {
-                            barcodes = await detector.detect(processedCanvas);
-                        }
-                    }
-
-                    // Secondary validation filter so adjacent QR stickers never pollute Docket 1D barcode scans
-                    if (mode === 'DOCKET' && barcodes.length > 0) {
-                        barcodes = barcodes.filter(b => {
-                            const fmt = (b.format || '').toLowerCase();
-                            const val = (b.rawValue || '').toUpperCase();
-                            if (fmt === 'qr_code' || fmt === 'data_matrix' || fmt === 'aztec' || fmt === 'pdf417') return false;
-                            if (val.includes('TYP=') || val.includes('COMP=') || val.includes('ADDR=')) return false;
-                            return true;
-                        });
-                    }
-
-                    if (barcodes.length > 0) {
-                        const rawValue = barcodes[0].rawValue;
-                        handleScannedCode(mode, rawValue);
-                        stopScanner(mode);
-                        return;
-                    }
-                } catch (e) {
-                    console.warn("BarcodeDetector error: ", e);
-                }
-            }
-
-            if (activeStream) {
-                setTimeout(() => requestAnimationFrame(() => scanFrame(mode)), 150);
-            }
-        }
-
-        // Processing filter canvas for dense Zebra thermal labels
+        // Adaptive Thresholding filter canvas for dense Zebra thermal labels & shadows
         function processThermalQRFrame(video) {
             try {
                 if (!window._scanCanvas) {
                     window._scanCanvas = document.createElement('canvas');
                 }
                 const canvas = window._scanCanvas;
-                const width = video.videoWidth || 640;
-                const height = video.videoHeight || 480;
+                // Cap processing resolution for fast, lag-free adaptive thresholding
+                const srcW = video.videoWidth || 640;
+                const srcH = video.videoHeight || 480;
+                const scale = srcW > 960 ? 960 / srcW : 1;
+                const width = Math.round(srcW * scale);
+                const height = Math.round(srcH * scale);
 
                 canvas.width = width;
                 canvas.height = height;
@@ -502,13 +527,45 @@
                 const imgData = ctx.getImageData(0, 0, width, height);
                 const d = imgData.data;
 
-                // Threshold contrast enhancement
-                for (let i = 0; i < d.length; i += 4) {
-                    const avg = (d[i] + d[i + 1] + d[i + 2]) / 3;
-                    const v = avg < 110 ? 0 : 255; // Sharp thresholding for dark modules on light thermal paper
-                    d[i] = v;
-                    d[i + 1] = v;
-                    d[i + 2] = v;
+                // Convert to grayscale and build integral image for fast local shadow-resistant thresholding
+                const gray = new Uint8Array(width * height);
+                for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+                    gray[p] = (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114);
+                }
+
+                const integral = new Uint32Array((width + 1) * (height + 1));
+                for (let y = 0; y < height; y++) {
+                    let rowSum = 0;
+                    const yOff = (y + 1) * (width + 1);
+                    const prevOff = y * (width + 1);
+                    const gOff = y * width;
+                    for (let x = 0; x < width; x++) {
+                        rowSum += gray[gOff + x];
+                        integral[yOff + x + 1] = integral[prevOff + x + 1] + rowSum;
+                    }
+                }
+
+                const radius = Math.max(8, Math.round(width / 32));
+                const bias = 12; // Local contrast sensitivity
+
+                for (let y = 0; y < height; y++) {
+                    const y1 = Math.max(0, y - radius);
+                    const y2 = Math.min(height - 1, y + radius);
+                    const gOff = y * width;
+                    for (let x = 0; x < width; x++) {
+                        const x1 = Math.max(0, x - radius);
+                        const x2 = Math.min(width - 1, x + radius);
+                        const count = (x2 - x1 + 1) * (y2 - y1 + 1);
+                        const sum = integral[(y2 + 1) * (width + 1) + (x2 + 1)]
+                                  - integral[y1 * (width + 1) + (x2 + 1)]
+                                  - integral[(y2 + 1) * (width + 1) + x1]
+                                  + integral[y1 * (width + 1) + x1];
+                        const v = gray[gOff + x] < (sum / count) - bias ? 0 : 255;
+                        const idx = (gOff + x) * 4;
+                        d[idx] = v;
+                        d[idx + 1] = v;
+                        d[idx + 2] = v;
+                    }
                 }
                 ctx.putImageData(imgData, 0, 0);
                 return canvas;
