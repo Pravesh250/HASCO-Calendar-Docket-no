@@ -278,8 +278,13 @@
                         <i class="fa-solid fa-share-nodes"></i>
                         <span>Share Zip</span>
                     </button>
-                    <button type="button" onclick="clearAllData()" title="Clear All" class="text-rose-400 hover:bg-rose-950/50 p-2 rounded-xl transition">
-                        <i class="fa-solid fa-trash-can text-sm"></i>
+                    <button type="button" onclick="deleteRecordsForDay(this)" title="Delete records for selected date" class="bg-amber-600/20 hover:bg-amber-600/40 text-amber-300 border border-amber-500/40 text-xs font-semibold px-2.5 py-2 rounded-xl flex items-center gap-1.5 transition">
+                        <i class="fa-solid fa-calendar-xmark"></i>
+                        <span>Delete Day</span>
+                    </button>
+                    <button type="button" onclick="clearAllData(this)" title="Delete all records" class="bg-rose-600/20 hover:bg-rose-600/40 text-rose-300 border border-rose-500/40 text-xs font-semibold px-2.5 py-2 rounded-xl flex items-center gap-1.5 transition">
+                        <i class="fa-solid fa-trash-can"></i>
+                        <span>Delete All</span>
                     </button>
                 </div>
             </div>
@@ -737,79 +742,82 @@
             document.getElementById('imagePreviewWrapper').classList.add('hidden');
         }
 
-        // --- CRUD OPERATIONS ---
-        async function saveEntry() {
-            const todayDate = new Date().toISOString().split('T')[0];
-
-            const record = {
-                typ: document.getElementById('inputTyp').value.trim(),
-                comp: document.getElementById('inputComp').value.trim(),
-                cont: document.getElementById('inputCont').value.trim(),
-                ph: document.getElementById('inputPh').value.trim(),
-                addr: document.getElementById('inputAddr').value.trim(),
-                cps: document.getElementById('inputCps').value.trim(),
-                reg: document.getElementById('inputReg').value.trim(),
-                docket: document.getElementById('inputDocket').value.trim(),
-                pictureName: updateImageFileName(),
-                pictureData: currentPictureBase64,
-                date: todayDate,
-                timestamp: new Date().toLocaleString()
-            };
+        let pendingDeleteDay = false;
+        function deleteRecordsForDay(btnElement) {
+            const filterDate = document.getElementById('dateFilter').value;
+            if (!filterDate) {
+                showToast("Please select a date first to delete that day's records", "error");
+                return;
+            }
+            if (!pendingDeleteDay) {
+                pendingDeleteDay = true;
+                if (btnElement) {
+                    btnElement.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i><span>Confirm?</span>`;
+                    btnElement.classList.add('bg-amber-600', 'text-white');
+                }
+                showToast(`Tap again within 3s to delete records for ${filterDate}`, "error");
+                setTimeout(() => {
+                    pendingDeleteDay = false;
+                    if (btnElement) {
+                        btnElement.innerHTML = `<i class="fa-solid fa-calendar-xmark"></i><span>Delete Day</span>`;
+                        btnElement.classList.remove('bg-amber-600', 'text-white');
+                    }
+                }, 3000);
+                return;
+            }
+            pendingDeleteDay = false;
+            if (btnElement) {
+                btnElement.innerHTML = `<i class="fa-solid fa-calendar-xmark"></i><span>Delete Day</span>`;
+                btnElement.classList.remove('bg-amber-600', 'text-white');
+            }
 
             const transaction = db.transaction(['dockets'], 'readwrite');
             const store = transaction.objectStore('dockets');
-
-            if (editingId) {
-                record.id = editingId;
-                await store.put(record);
-                showToast("Entry updated!", "success");
-            } else {
-                await store.add(record);
-                showToast("New entry saved!", "success");
-            }
-
-            resetForm();
-            loadSavedRecords();
-        }
-
-        function clearDateFilter() {
-            document.getElementById('dateFilter').value = '';
-            loadSavedRecords();
-        }
-
-        function loadSavedRecords() {
-            if (!db) return;
-            const filterDate = document.getElementById('dateFilter').value;
-            const sortBy = document.getElementById('sortFilter')?.value || 'customer';
-            const transaction = db.transaction(['dockets'], 'readonly');
-            const store = transaction.objectStore('dockets');
             const request = store.getAll();
-
             request.onsuccess = () => {
-                let records = request.result;
-
-                if (filterDate) {
-                    records = records.filter(r => r.date === filterDate || (r.timestamp && r.timestamp.startsWith(filterDate)));
-                }
-
-                records.sort((a, b) => {
-                    if (sortBy === 'docket') {
-                        const docketA = (a.docket || '').toLowerCase();
-                        const docketB = (b.docket || '').toLowerCase();
-                        return docketA.localeCompare(docketB, undefined, { numeric: true, sensitivity: 'base' });
+                const records = request.result;
+                let deletedCount = 0;
+                records.forEach(r => {
+                    if (r.date === filterDate || (r.timestamp && r.timestamp.startsWith(filterDate))) {
+                        store.delete(r.id);
+                        deletedCount++;
                     }
-
-                    const compA = (a.comp || '').toLowerCase();
-                    const compB = (b.comp || '').toLowerCase();
-                    if (compA !== compB) return compA.localeCompare(compB);
-
-                    const contA = (a.cont || '').toLowerCase();
-                    const contB = (b.cont || '').toLowerCase();
-                    return contA.localeCompare(contB);
                 });
+                transaction.oncomplete = () => {
+                    showToast(`Deleted ${deletedCount} record(s) for ${filterDate}`, "info");
+                    loadSavedRecords();
+                };
+            };
+        }
 
-                document.getElementById('recordCount').innerText = records.length;
-                renderRecordsList(records);
+        let pendingClearAll = false;
+        function clearAllData(btnElement) {
+            if (!pendingClearAll) {
+                pendingClearAll = true;
+                if (btnElement) {
+                    btnElement.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i><span>Confirm All?</span>`;
+                    btnElement.classList.add('bg-rose-600', 'text-white');
+                }
+                showToast("Tap again within 3s to confirm deleting ALL records", "error");
+                setTimeout(() => {
+                    pendingClearAll = false;
+                    if (btnElement) {
+                        btnElement.innerHTML = `<i class="fa-solid fa-trash-can"></i><span>Delete All</span>`;
+                        btnElement.classList.remove('bg-rose-600', 'text-white');
+                    }
+                }, 3000);
+                return;
+            }
+            pendingClearAll = false;
+            if (btnElement) {
+                btnElement.innerHTML = `<i class="fa-solid fa-trash-can"></i><span>Delete All</span>`;
+                btnElement.classList.remove('bg-rose-600', 'text-white');
+            }
+            const transaction = db.transaction(['dockets'], 'readwrite');
+            transaction.objectStore('dockets').clear();
+            transaction.oncomplete = () => {
+                showToast("All records cleared", "info");
+                loadSavedRecords();
             };
         }
 
@@ -925,21 +933,6 @@
             const transaction = db.transaction(['dockets'], 'readwrite');
             await transaction.objectStore('dockets').delete(id);
             showToast("Record deleted", "info");
-            loadSavedRecords();
-        }
-
-        let pendingClearAll = false;
-        function clearAllData() {
-            if (!pendingClearAll) {
-                pendingClearAll = true;
-                showToast("Tap trash icon again within 3s to confirm deleting ALL records", "error");
-                setTimeout(() => { pendingClearAll = false; }, 3000);
-                return;
-            }
-            pendingClearAll = false;
-            const transaction = db.transaction(['dockets'], 'readwrite');
-            transaction.objectStore('dockets').clear();
-            showToast("All records cleared", "info");
             loadSavedRecords();
         }
 
