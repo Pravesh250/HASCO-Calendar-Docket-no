@@ -742,6 +742,109 @@
             document.getElementById('imagePreviewWrapper').classList.add('hidden');
         }
 
+        // --- SAVE & LOAD RECORDS (INDEXEDDB) ---
+        function saveEntry() {
+            if (!db) {
+                showToast("Database not ready yet", "error");
+                return;
+            }
+
+            const typ = document.getElementById('inputTyp').value.trim();
+            const comp = document.getElementById('inputComp').value.trim();
+            const cont = document.getElementById('inputCont').value.trim();
+            const ph = document.getElementById('inputPh').value.trim();
+            const addr = document.getElementById('inputAddr').value.trim();
+            const cps = document.getElementById('inputCps').value.trim();
+            const reg = document.getElementById('inputReg').value.trim();
+            const docket = document.getElementById('inputDocket').value.trim();
+
+            if (!typ || !comp || !cont || !docket) {
+                showToast("Please fill in Type, Company, Contact, and Docket Number", "error");
+                return;
+            }
+
+            const pictureName = updateImageFileName();
+            const now = new Date();
+            const dateStr = now.toISOString().split('T')[0];
+
+            const record = {
+                typ,
+                comp,
+                cont,
+                ph,
+                addr,
+                cps,
+                reg,
+                docket,
+                pictureName,
+                pictureData: currentPictureBase64 || null,
+                date: dateStr,
+                timestamp: now.toISOString()
+            };
+
+            const transaction = db.transaction(['dockets'], 'readwrite');
+            const store = transaction.objectStore('dockets');
+
+            if (editingId !== null) {
+                record.id = editingId;
+                store.put(record);
+            } else {
+                store.add(record);
+            }
+
+            transaction.oncomplete = () => {
+                showToast(editingId !== null ? "Record updated!" : "Record saved!", "success");
+                resetForm();
+                loadSavedRecords();
+            };
+
+            transaction.onerror = () => {
+                showToast("Failed to save record", "error");
+            };
+        }
+
+        function clearDateFilter() {
+            document.getElementById('dateFilter').value = '';
+            loadSavedRecords();
+        }
+
+        function loadSavedRecords() {
+            if (!db) return;
+
+            const filterDate = document.getElementById('dateFilter').value;
+            const sortMode = document.getElementById('sortFilter') ? document.getElementById('sortFilter').value : 'customer';
+
+            const transaction = db.transaction(['dockets'], 'readonly');
+            const store = transaction.objectStore('dockets');
+            const request = store.getAll();
+
+            request.onsuccess = () => {
+                let records = request.result || [];
+
+                if (filterDate) {
+                    records = records.filter(r => r.date === filterDate || (r.timestamp && r.timestamp.startsWith(filterDate)));
+                }
+
+                records.sort((a, b) => {
+                    if (sortMode === 'docket') {
+                        return (a.docket || '').localeCompare(b.docket || '', undefined, { numeric: true, sensitivity: 'base' });
+                    }
+                    const compA = (a.comp || '').toLowerCase();
+                    const compB = (b.comp || '').toLowerCase();
+                    if (compA !== compB) return compA.localeCompare(compB);
+
+                    const contA = (a.cont || '').toLowerCase();
+                    const contB = (b.cont || '').toLowerCase();
+                    return contA.localeCompare(contB);
+                });
+
+                const countEl = document.getElementById('recordCount');
+                if (countEl) countEl.innerText = records.length;
+
+                renderRecordsList(records);
+            };
+        }
+
         let pendingDeleteDay = false;
         function deleteRecordsForDay(btnElement) {
             const filterDate = document.getElementById('dateFilter').value;
